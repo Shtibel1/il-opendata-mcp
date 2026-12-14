@@ -13,6 +13,7 @@ export {
   capDatastoreLimit,
   truncateNotes,
   mapPackage,
+  capProfileSample,
 } from "./lib/ckan.js";
 export type {
   CkanClientOptions,
@@ -24,7 +25,17 @@ export type {
   RecordSearchResult,
   SearchDatasetsParams,
   SearchRecordsParams,
+  ProfileResourceParams,
+  ResourceProfile,
 } from "./lib/ckan.js";
+export {
+  profileRecords,
+  PROFILE_SAMPLE_DEFAULT,
+  PROFILE_SAMPLE_MAX,
+  PROFILE_TOP_VALUES_DEFAULT,
+  PROFILE_TOP_VALUES_MAX,
+} from "./lib/profile.js";
+export type { FieldProfile, InferredKind, ValueCount } from "./lib/profile.js";
 export { FEATURED_CATEGORIES, FEATURED_DATASETS, listFeaturedDatasets } from "./lib/catalog.js";
 export type { FeaturedCategory, FeaturedDataset } from "./lib/catalog.js";
 export { createServer } from "./server.js";

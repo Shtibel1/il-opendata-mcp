@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.0 — 2026-12-14
+
+- `profile_resource` tool (and `CkanClient.profileResource`): profiles every field (or a `fields` subset) of a datastore resource from one `datastore_search` sample in `_id` order (`sample_size` default 200, max 1000, optional `q`, `filters` and `offset`). Each field reports the declared `type` and the `inferred` kind, null/empty counts and `missing_rate`, `distinct`, `unique` (identifier-like), `min`/`max`/`mean`, text lengths, `top_values` (default 5, max 20) and `examples`.
+- Warnings for common data.gov.il traps: numbers or ISO dates stored as `text`, outliers such as `"N/A"` in otherwise numeric or date columns, and fields of unrelated shapes. Digit-only codes inside text columns and leading-zero codes (zip, phone) stay `text`.
+- The result carries `total`, `coverage` and `exact`, with a note when the stats come from a partial sample. Long values are shortened to 80 characters.
+- The pure profiler is exported as `profileRecords` for library use.
+
 ## 0.6.0 — 2026-11-27
 
 - `count_records` tool: exact record count for `q`/`filters` without downloading rows (`datastore_search` with `limit=0`), with an optional `group_by` breakdown (up to 25 values of one field, 4 requests in parallel) returning each count, its share of the total and the remainder.

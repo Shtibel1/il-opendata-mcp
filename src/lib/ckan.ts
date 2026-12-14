@@ -1,5 +1,12 @@
 import { TtlCache } from "./cache.js";
 import { VERSION } from "../version.js";
+import {
+  PROFILE_SAMPLE_DEFAULT,
+  PROFILE_SAMPLE_MAX,
+  PROFILE_TOP_VALUES_DEFAULT,
+  profileRecords,
+  type FieldProfile,
+} from "./profile.js";
 
 export const DEFAULT_BASE_URL = "https://data.gov.il/api/3/action";
 export const DEFAULT_USER_AGENT = `il-opendata-mcp/${VERSION} (+https://github.com/Shtibel1/il-opendata-mcp)`;
@@ -182,6 +189,39 @@ export interface FieldValuesResult {
   /** True when every distinct value was returned. */
   complete: boolean;
   note?: string;
+}
+
+export interface ProfileResourceParams {
+  resource_id: string;
+  q?: string;
+  filters?: RecordFilters;
+  /** Only profile these fields (default: every field). */
+  fields?: string[];
+  /** Rows to sample (default 200, max 1000). */
+  sample_size?: number;
+  /** Row offset where the sample starts (default 0). */
+  offset?: number;
+  /** Most frequent values reported per field (default 5, max 20). */
+  top_values?: number;
+}
+
+export interface ResourceProfile {
+  resource_id: string;
+  /** Records matching q/filters (the whole resource when neither is given). */
+  total: number;
+  /** Rows actually profiled. */
+  sample_size: number;
+  offset: number;
+  /** sample_size / total, rounded to 4 decimals. */
+  coverage: number;
+  /** True when the sample covers every matching record, so stats are exact. */
+  exact: boolean;
+  note?: string;
+  fields: FieldProfile[];
+}
+
+export function capProfileSample(size?: number): number {
+  return clamp(size, PROFILE_SAMPLE_DEFAULT, PROFILE_SAMPLE_MAX);
 }
 
 interface CkanErrorBody {
@@ -623,6 +663,46 @@ export class CkanClient {
             note:
               "Partial list: data.gov.il applies the row limit before DISTINCT on large resources. Narrow it with q/filters, raise limit, or check candidates with count_records.",
           }),
+    };
+  }
+
+  /**
+   * Profile a datastore resource from one sample request: per-field inferred kind,
+   * missing rate, distinct count, min/max/mean, top values and examples.
+   */
+  async profileResource(params: ProfileResourceParams): Promise<ResourceProfile> {
+    const selected = params.fields?.map((field) => validateFieldName(field));
+    if (selected && selected.length === 0) throw new Error("fields must list at least one field name");
+    const sampleSize = Math.max(1, capProfileSample(params.sample_size));
+    const offset = params.offset === undefined ? 0 : Math.max(0, Math.floor(params.offset));
+    const result = await this.request<RawDatastoreSearch>("datastore_search", {
+      resource_id: params.resource_id,
+      limit: sampleSize,
+      offset: offset > 0 ? offset : undefined,
+      q: params.q?.trim() || undefined,
+      filters: serializeFilters(params.filters),
+      fields: selected ? [...new Set(selected)].join(",") : undefined,
+      // Stable order, so offset pages through the resource deterministically.
+      sort: '"_id" asc',
+    });
+    const records = result.records ?? [];
+    const total = result.total ?? records.length;
+    const fields = mapFields(result.fields);
+    const sampled = records.length;
+    const exact = offset === 0 && sampled >= total;
+    return {
+      resource_id: params.resource_id,
+      total,
+      sample_size: sampled,
+      offset,
+      coverage: total > 0 ? Math.round((sampled / total) * 10_000) / 10_000 : 0,
+      exact,
+      ...(exact
+        ? {}
+        : {
+            note: `Statistics describe ${sampled} rows starting at offset ${offset} (in _id order), not all ${total}. Use count_records for exact counts and list_field_values for full value lists.`,
+          }),
+      fields: profileRecords(fields, records, params.top_values ?? PROFILE_TOP_VALUES_DEFAULT),
     };
   }
 

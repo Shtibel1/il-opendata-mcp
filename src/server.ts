@@ -11,6 +11,7 @@ import {
   type RecordFilters,
   type SortKey,
 } from "./lib/ckan.js";
+import { PROFILE_SAMPLE_MAX, PROFILE_TOP_VALUES_MAX } from "./lib/profile.js";
 import { FEATURED_CATEGORIES, FEATURED_DATASETS, listFeaturedDatasets } from "./lib/catalog.js";
 import { VERSION } from "./version.js";
 
@@ -242,6 +243,57 @@ export function createServer(options: CkanClientOptions | CkanClient = {}): McpS
         filters?: RecordFilters;
         limit?: number;
       }) => ckan.listFieldValues({ resource_id, field, q, filters, limit }),
+    ),
+  );
+
+  server.registerTool(
+    "profile_resource",
+    {
+      title: "Profile a datastore resource",
+      description: `Field-by-field profile of a data.gov.il datastore resource from one sample request (datastore_search, rows in _id order): declared type vs inferred kind (integer, decimal, date, text...), null/empty counts and missing rate, distinct count, whether values look unique (identifiers), min/max/mean, text lengths, top values and examples, plus warnings such as numbers stored as text. Use it right after describe_resource to understand a table before filtering, sorting or counting. sample_size default 200, max ${PROFILE_SAMPLE_MAX}; exact=true when the sample covers every matching record.`,
+      inputSchema: {
+        resource_id: z.string().min(1).describe("CKAN resource UUID with datastore_active=true"),
+        q: z.string().optional().describe("Full-text search: profile only matching records"),
+        filters: filtersSchema,
+        fields: z
+          .array(z.string().min(1))
+          .min(1)
+          .optional()
+          .describe("Only profile these fields (default: all). Smaller responses on wide tables"),
+        sample_size: z
+          .number()
+          .int()
+          .positive()
+          .optional()
+          .describe(`Rows to sample (default 200, max ${PROFILE_SAMPLE_MAX})`),
+        offset: z.number().int().nonnegative().optional().describe("Row offset where the sample starts (default 0)"),
+        top_values: z
+          .number()
+          .int()
+          .nonnegative()
+          .max(PROFILE_TOP_VALUES_MAX)
+          .optional()
+          .describe(`Most frequent values per field (default 5, max ${PROFILE_TOP_VALUES_MAX})`),
+      },
+    },
+    safe(
+      ({
+        resource_id,
+        q,
+        filters,
+        fields,
+        sample_size,
+        offset,
+        top_values,
+      }: {
+        resource_id: string;
+        q?: string;
+        filters?: RecordFilters;
+        fields?: string[];
+        sample_size?: number;
+        offset?: number;
+        top_values?: number;
+      }) => ckan.profileResource({ resource_id, q, filters, fields, sample_size, offset, top_values }),
     ),
   );
 

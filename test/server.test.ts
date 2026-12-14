@@ -50,6 +50,7 @@ describe("MCP server", () => {
       "list_featured_datasets",
       "list_field_values",
       "list_organizations",
+      "profile_resource",
       "search_datasets",
       "search_records",
     ]);
@@ -192,6 +193,51 @@ describe("MCP server", () => {
       arguments: { resource_id: GSA_RESOURCE, sort: [{ field: "LAST_NAME", direction: "desc" }] },
     });
     expect(records.structuredContent).toMatchObject({ records: [{ LAST_NAME: "תירוש" }] });
+  });
+
+  it("profiles a resource through the profile_resource tool", async () => {
+    const fetchImpl: typeof fetch = async (input) => {
+      const url = new URL(String(input));
+      expect(url.searchParams.get("limit")).toBe("3");
+      expect(url.searchParams.get("sort")).toBe('"_id" asc');
+      return jsonResponse({
+        success: true,
+        result: {
+          total: 407,
+          fields: [
+            { id: "_id", type: "int" },
+            { id: "ROLE", type: "text" },
+            { id: "APPOINTMENT_DATE", type: "text" },
+          ],
+          records: [
+            { _id: 1, ROLE: "דירקטור", APPOINTMENT_DATE: "2024-01-01" },
+            { _id: 2, ROLE: "דירקטור", APPOINTMENT_DATE: "2025-06-30" },
+            { _id: 3, ROLE: 'יו"ר', APPOINTMENT_DATE: null },
+          ],
+        },
+      });
+    };
+    const client = await connect(fetchImpl);
+    const res = await client.callTool({ name: "profile_resource", arguments: { resource_id: GSA_RESOURCE, sample_size: 3 } });
+    expect(res.isError).toBeFalsy();
+    expect(res.structuredContent).toMatchObject({
+      total: 407,
+      sample_size: 3,
+      exact: false,
+      fields: [
+        { id: "ROLE", inferred: "text", distinct: 2, top_values: [{ value: "דירקטור", count: 2 }, { value: 'יו"ר', count: 1 }] },
+        { id: "APPOINTMENT_DATE", inferred: "date", min: "2024-01-01", max: "2025-06-30", null_count: 1 },
+      ],
+    });
+  });
+
+  it("rejects an out-of-range profile_resource top_values without calling CKAN", async () => {
+    const fetchImpl: typeof fetch = async () => {
+      throw new Error("network should not be used");
+    };
+    const client = await connect(fetchImpl);
+    const res = await client.callTool({ name: "profile_resource", arguments: { resource_id: GSA_RESOURCE, top_values: 99 } });
+    expect(res.isError).toBe(true);
   });
 
   it("returns isError for invalid sort or filters instead of calling CKAN", async () => {

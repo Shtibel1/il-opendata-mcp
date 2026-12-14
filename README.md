@@ -29,6 +29,7 @@ This is the network / open-data counterpart to [hebrew-il-mcp](https://github.co
 | `search_records` | CKAN `datastore_search`. Optional full-text `q`, exact-match `filters` (a list means "any of these", numbers and booleans allowed), `fields`, `sort` (up to 5 `{ field, direction }` keys), `limit` (default 10, max 100) and `offset`. Returns `total`, `fields` and `records`. |
 | `count_records` | Exact number of matching records without downloading rows (`datastore_search` with `limit=0`). Optional `group_by: { field, values }` counts up to 25 values of one field (4 parallel requests) and returns each `count`, its `share` of the total and the `other` remainder — e.g. 2026 Toyota Japan vs Kia Slovakia registrations. |
 | `list_field_values` | Sorted distinct values of one field (`distinct=true`), optionally under `q`/`filters`, to discover valid filter values. Returns `total_distinct`, `values`, `has_null` and `complete`; `limit` default 100, max 1000. data.gov.il applies the row limit before DISTINCT on large resources, so a partial list is flagged with `complete: false` and a note. |
+| `profile_resource` | Field-by-field profile from **one** sample request (`datastore_search` in `_id` order, `sample_size` default 200, max 1000, optional `q`/`filters`/`fields`/`offset`). Per field: declared `type` vs `inferred` kind (`integer`, `decimal`, `date`, `datetime`, `boolean`, `text`, `mixed`), `null_count`, `empty_count`, `missing_rate`, `distinct`, `unique` (identifier-like), `min`/`max`/`mean`, text lengths, `top_values` (default 5, max 20) and `examples`, plus a `note` for traps such as numbers or dates stored as text and `"N/A"` outliers in numeric columns. Returns `total`, `coverage` and `exact` (true when the sample is the whole result). |
 | `list_featured_datasets` | No network. Optional `category`: `companies`, `vehicles`, `education`, `fuel`, `government` or `all` (default). Returns a curated starting point of well-known datasets — **not a complete index**. Use `search_datasets` for everything else. |
 
 Every tool returns both human-readable JSON text and `structuredContent`. Failures produce an MCP `isError` result instead of crashing the session.
@@ -49,11 +50,22 @@ Typical flow:
 
 1. `search_datasets` with a query such as `"חברות ממשלתיות"` (or start from `list_featured_datasets`).
 2. `get_dataset` with a package name from the results, e.g. `gsa`.
-3. `describe_resource` with a resource id where `datastore_active` is true.
+3. `describe_resource` with a resource id where `datastore_active` is true, then `profile_resource` to see what the fields actually contain (kinds, gaps, common values).
 4. `list_field_values` to see which values a field takes (statuses, cities, manufacturers).
 5. `count_records` for exact totals and breakdowns, and `search_records` with `filters`, `sort` and a small `limit` for the rows themselves.
 
 Example (live, 2026-11-27, vehicle registry `053cea08-09bc-40ec-8f7a-156f0677aff3`, 4.2M rows): `count_records` with `filters: { "shnat_yitzur": 2026 }` and `group_by: { "field": "tozeret_nm", "values": ["טויוטה יפן", "קיה סלובקיה"] }` returns 304,049 vehicles from 2026 — 16,745 Toyota Japan (5.5%) and 5,168 Kia Slovakia (1.7%) — in three small requests instead of paging millions of rows.
+
+Example (live, 2026-12-14, same registry): `profile_resource` with `sample_size: 1000` profiles all 23 fields in one request. It shows `mispar_rechev` and `misgeret` are `unique` (identifiers), `ramat_eivzur_betihuty` is missing in 52% of rows, `shnat_yitzur` spans 1998–2026, and `mivchan_acharon_dt` / `tokef_dt` are ISO **dates stored as text** — so they sort correctly but filters must match the exact `YYYY-MM-DD` string:
+
+```json
+{ "id": "tokef_dt", "type": "text", "inferred": "date", "missing_rate": 0, "distinct": 413,
+  "min": "2025-11-17", "max": "2028-01-25",
+  "top_values": [{ "value": "2026-12-31", "count": 20 }, { "value": "2027-01-01", "count": 19 }],
+  "note": "Dates stored as text (ISO, so lexical sort is chronological); filters must match the exact text." }
+```
+
+Stats come from the sampled rows (`coverage` 0.0002 of 4.2M here, `exact: false` and a note say so). Use `count_records` for exact counts.
 
 ## Caching
 
@@ -99,7 +111,7 @@ Run it as a network service that any remote MCP client (or several agents at onc
 ```bash
 npx -y github:Shtibel1/il-opendata-mcp --http --port 3000
 # → il-opendata-mcp listening on http://127.0.0.1:3000/mcp
-curl http://127.0.0.1:3000/healthz   # {"status":"ok","name":"il-opendata-mcp","version":"0.6.0"}
+curl http://127.0.0.1:3000/healthz   # {"status":"ok","name":"il-opendata-mcp","version":"0.7.0"}
 ```
 
 Then point a client that supports remote servers at it:
@@ -155,6 +167,7 @@ const resource = dataset.resources.find((item) => item.datastore_active);
 if (resource) {
   const schema = await ckan.describeResource(resource.id);
   const rows = await ckan.searchRecords({ resource_id: resource.id, limit: 5 });
+  const profile = await ckan.profileResource({ resource_id: resource.id, sample_size: 500 });
 }
 
 listFeaturedDatasets("companies"); // curated names such as ica_companies, gsa, …
@@ -175,8 +188,10 @@ flowchart LR
     CKAN["ckan.ts<br/>injectable fetch · CKAN 3 client"]
     CACHE["cache.ts<br/>in-memory TTL cache"]
     CAT["catalog.ts<br/>curated featured list"]
+    PROF["profile.ts<br/>sample field profiler"]
   end
   CKAN --> CACHE
+  CKAN --> PROF
   CKAN -- HTTPS --> GOV["data.gov.il<br/>/api/3/action"]
   APP["Your TS app"] -- import --> L
 ```
@@ -188,6 +203,7 @@ src/
   lib/ckan.ts      injectable-fetch CKAN client (no MCP imports)
   lib/catalog.ts   curated featured-dataset list (static, verified names only)
   lib/cache.ts     in-memory TTL cache (promise sharing, no cached errors, bounded size)
+  lib/profile.ts   pure field profiler for sampled rows (kinds, gaps, ranges, top values)
   server.ts        MCP tool + resource wiring (zod schemas)
   version.ts       single source of the version (handshake, User-Agent, /healthz)
   http.ts          stateless Streamable HTTP transport (node:http, no framework)
@@ -196,6 +212,7 @@ src/
 test/
   ckan.test.ts     URL building, parsing, errors, pagination caps
   catalog.test.ts  category filters
+  profile.test.ts  field profiler fixtures (vehicle-registry shaped) + profileResource request building
   cache.test.ts    TTL cache + CkanClient caching (expiry, keys, in-flight sharing, errors, disable)
   server.test.ts   end-to-end tests through a real MCP client (tools, resources, completion; in-memory transport, mocked fetch)
   http.test.ts     real HTTP server on an ephemeral port: client round-trip, statelessness, shared cache, health, 400/403/404/405
@@ -246,6 +263,7 @@ This is an unofficial client. Data comes from [data.gov.il](https://data.gov.il)
 - [x] Browse by publisher: `list_organizations` + `search_datasets.organization` filter (v0.4.0)
 - [x] In-memory response cache (`--cache-ttl`) shared across HTTP requests, and MCP resources `opendata://featured`, `opendata://organizations`, `opendata://dataset/{name}` (v0.5.0)
 - [x] `count_records` (exact totals and `group_by` breakdowns), `list_field_values`, `search_records.sort` and multi-value filters (v0.6.0)
+- [x] `profile_resource`: field kinds, missing rates, ranges and top values from one sample request (v0.7.0)
 - [ ] Range filters beyond exact match. `datastore_search_sql` is reachable, but data.gov.il's gateway rejects `WHERE` clauses and `COUNT(*)` with an HTML 404, so it is not a reliable base yet
 
 ## Contributing
