@@ -14,6 +14,12 @@ export {
   truncateNotes,
   mapPackage,
   capProfileSample,
+  COMMON_FORMATS,
+  DATASET_SORT_OPTIONS,
+  formatFilterQuery,
+  tagFilterQuery,
+  buildDatasetFilterQuery,
+  datasetSortClause,
 } from "./lib/ckan.js";
 export type {
   CkanClientOptions,
@@ -23,6 +29,7 @@ export type {
   DatastoreField,
   ResourceDescription,
   RecordSearchResult,
+  DatasetSort,
   SearchDatasetsParams,
   SearchRecordsParams,
   ProfileResourceParams,

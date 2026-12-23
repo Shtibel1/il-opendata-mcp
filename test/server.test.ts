@@ -403,4 +403,104 @@ describe("MCP server", () => {
     });
     expect(completion.values).toEqual(["ica_companies", "ica_partnerships", "ica-changes"]);
   });
+
+  it("passes tag, format and sort through search_datasets", async () => {
+    let seen: URL | undefined;
+    const fetchImpl: typeof fetch = async (input) => {
+      seen = new URL(String(input));
+      return jsonResponse({
+        success: true,
+        result: {
+          count: 1,
+          results: [{ ...samplePackage, metadata_modified: "2026-12-23T07:31:14" }],
+        },
+      });
+    };
+    const client = await connect(fetchImpl);
+    const res = await client.callTool({
+      name: "search_datasets",
+      arguments: {
+        organization: "ministry_of_transport",
+        tag: "תחבורה",
+        format: "CSV",
+        sort: "recent",
+      },
+    });
+    expect(res.isError).toBeFalsy();
+    expect(seen?.searchParams.get("fq")).toBe('organization:ministry_of_transport AND tags:"תחבורה" AND res_format:CSV');
+    expect(seen?.searchParams.get("sort")).toBe("metadata_modified desc");
+    const payload = res.structuredContent as { datasets: Array<{ metadata_modified: string | null }> };
+    expect(payload.datasets[0]?.metadata_modified).toBe("2026-12-23T07:31:14");
+  });
+
+  it("lists all four MCP prompts", async () => {
+    const client = await connect();
+    const { prompts } = await client.listPrompts();
+    expect(prompts.map((prompt) => prompt.name)).toEqual([
+      "explore_dataset",
+      "find_datasets",
+      "compare_by_field",
+      "audit_resource_quality",
+    ]);
+  });
+
+  it("renders explore_dataset, find_datasets, compare_by_field and audit_resource_quality prompts", async () => {
+    const client = await connect();
+
+    const explore = await client.getPrompt({
+      name: "explore_dataset",
+      arguments: { dataset: "gsa", question: "How many active directors?" },
+    });
+    expect(explore.messages[0]?.role).toBe("user");
+    const exploreText = (explore.messages[0]?.content as { text: string }).text;
+    expect(exploreText).toContain('dataset "gsa"');
+    expect(exploreText).toContain("How many active directors?");
+
+    const find = await client.getPrompt({
+      name: "find_datasets",
+      arguments: { topic: "תחבורה", organization: "משרד התחבורה", format: "CSV", sort: "recent" },
+    });
+    const findText = (find.messages[0]?.content as { text: string }).text;
+    expect(findText).toContain('about "תחבורה"');
+    expect(findText).toContain('format="CSV"');
+    expect(findText).toContain('sort="recent"');
+
+    const compare = await client.getPrompt({
+      name: "compare_by_field",
+      arguments: { dataset: "private-and-commercial-vehicles", field: "tozeret_nm", filter_hint: "shnat_yitzur = 2026" },
+    });
+    const compareText = (compare.messages[0]?.content as { text: string }).text;
+    expect(compareText).toContain("count_records");
+    expect(compareText).toContain("shnat_yitzur = 2026");
+
+    const audit = await client.getPrompt({
+      name: "audit_resource_quality",
+      arguments: { resource_id: GSA_RESOURCE, sample_size: "1500" },
+    });
+    const auditText = (audit.messages[0]?.content as { text: string }).text;
+    expect(auditText).toContain(GSA_RESOURCE);
+    expect(auditText).toContain("sample_size: 1000");
+  });
+
+  it("completes prompt arguments for dataset, format and sort", async () => {
+    const client = await connect();
+
+    const datasetComp = await client.complete({
+      ref: { type: "ref/prompt", name: "explore_dataset" },
+      argument: { name: "dataset", value: "ica" },
+    });
+    expect(datasetComp.completion.values).toEqual(["ica_companies", "ica_partnerships", "ica-changes"]);
+
+    const formatComp = await client.complete({
+      ref: { type: "ref/prompt", name: "find_datasets" },
+      argument: { name: "format", value: "g" },
+    });
+    expect(formatComp.completion.values).toEqual(["GeoJSON"]);
+
+    const sortComp = await client.complete({
+      ref: { type: "ref/prompt", name: "find_datasets" },
+      argument: { name: "sort", value: "r" },
+    });
+    expect(sortComp.completion.values).toEqual(["relevance", "recent"]);
+  });
 });

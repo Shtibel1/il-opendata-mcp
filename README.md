@@ -12,7 +12,7 @@
 
 </div>
 
-<p align="center"><a href="#quick-start">Quick start</a> · <a href="#tools">Tools</a> · <a href="#resources">Resources</a> · <a href="#caching">Caching</a> · <a href="#architecture">Architecture</a> · <a href="#roadmap">Roadmap</a></p>
+<p align="center"><a href="#quick-start">Quick start</a> · <a href="#tools">Tools</a> · <a href="#resources">Resources</a> · <a href="#prompts">Prompts</a> · <a href="#caching">Caching</a> · <a href="#architecture">Architecture</a> · <a href="#roadmap">Roadmap</a></p>
 
 A [Model Context Protocol](https://modelcontextprotocol.io) server that lets AI agents search the official [data.gov.il](https://data.gov.il) catalog and query datastore-backed resources through the public CKAN 3 API — datasets, resources and records, without dumping raw CKAN blobs into the context window.
 
@@ -22,7 +22,7 @@ This is the network / open-data counterpart to [hebrew-il-mcp](https://github.co
 
 | Tool | What it does |
 | --- | --- |
-| `search_datasets` | CKAN `package_search`. Optional free-text `q`, optional `organization` slug (validated, sent as `fq=organization:<slug>`), optional `rows` (default 10, max 50) and `start`. Returns the match count plus a compact dataset list (name, title, truncated notes, organization, tags, resource summaries and how many resources have `datastore_active`). |
+| `search_datasets` | CKAN `package_search`. Optional free-text `q`, optional `organization` slug, `tag` (Hebrew or English), `format` (e.g. `CSV`, `JSON`, `XLSX`, `GeoJSON`), `sort` (`relevance`, `recent`, `newest`), `rows` (default 10, max 50) and `start`. Returns the match count plus a compact dataset list (name, title, truncated notes, organization, tags, `metadata_modified`, resource summaries and how many resources have `datastore_active`). |
 | `list_organizations` | CKAN `organization_list` with `all_fields`. Lists the ~60 publishing ministries and authorities sorted by dataset count. Optional `q` matches the slug **or the Hebrew title** (e.g. `תחבורה`), plus `limit` (default 25, max 100) and `offset`. Feed a returned `name` into `search_datasets.organization`. |
 | `get_dataset` | CKAN `package_show` by package name or UUID. Returns the same compact metadata plus resources (`id`, `name`, `format`, `datastore_active`, `last_modified`). |
 | `describe_resource` | CKAN `datastore_search` with `limit=0` to return field names/types and the total record count. Clear error if the resource has no active datastore. |
@@ -66,6 +66,17 @@ Example (live, 2026-12-14, same registry): `profile_resource` with `sample_size:
 ```
 
 Stats come from the sampled rows (`coverage` 0.0002 of 4.2M here, `exact: false` and a note say so). Use `count_records` for exact counts.
+
+## Prompts
+
+Clients that support [MCP prompts](https://modelcontextprotocol.io/specification/2025-06-18/server/prompts) get four guided investigation workflows with argument autocompletion:
+
+| Prompt | Arguments | What it guides |
+| --- | --- | --- |
+| `explore_dataset` | `dataset` (autocompleted), optional `question` | Inspect dataset metadata and resources, profile the primary datastore, flag schema traps and answer an optional question. |
+| `find_datasets` | `topic`, optional `organization`, `format` (autocompleted), `sort` (autocompleted) | Discover datasets by topic/ministry/format/recency and highlight queryable `datastore_active` candidates. |
+| `compare_by_field` | `dataset` (autocompleted), `field`, optional `filter_hint` | Discover valid values with `list_field_values` and produce an exact `count_records` (`group_by`) breakdown with shares and remainder. |
+| `audit_resource_quality` | `resource_id`, optional `sample_size` | Run `describe_resource` + `profile_resource` to audit missing rates, text-stored numbers/dates, outliers and filtering caveats. |
 
 ## Caching
 
@@ -111,7 +122,7 @@ Run it as a network service that any remote MCP client (or several agents at onc
 ```bash
 npx -y github:Shtibel1/il-opendata-mcp --http --port 3000
 # → il-opendata-mcp listening on http://127.0.0.1:3000/mcp
-curl http://127.0.0.1:3000/healthz   # {"status":"ok","name":"il-opendata-mcp","version":"0.7.0"}
+curl http://127.0.0.1:3000/healthz   # {"status":"ok","name":"il-opendata-mcp","version":"0.8.0"}
 ```
 
 Then point a client that supports remote servers at it:
@@ -204,7 +215,8 @@ src/
   lib/catalog.ts   curated featured-dataset list (static, verified names only)
   lib/cache.ts     in-memory TTL cache (promise sharing, no cached errors, bounded size)
   lib/profile.ts   pure field profiler for sampled rows (kinds, gaps, ranges, top values)
-  server.ts        MCP tool + resource wiring (zod schemas)
+  prompts.ts       MCP prompt templates + argument completion
+  server.ts        MCP tool + resource + prompt wiring (zod schemas)
   version.ts       single source of the version (handshake, User-Agent, /healthz)
   http.ts          stateless Streamable HTTP transport (node:http, no framework)
   cli.ts           entry: stdio by default, --http for hosted mode
@@ -264,6 +276,7 @@ This is an unofficial client. Data comes from [data.gov.il](https://data.gov.il)
 - [x] In-memory response cache (`--cache-ttl`) shared across HTTP requests, and MCP resources `opendata://featured`, `opendata://organizations`, `opendata://dataset/{name}` (v0.5.0)
 - [x] `count_records` (exact totals and `group_by` breakdowns), `list_field_values`, `search_records.sort` and multi-value filters (v0.6.0)
 - [x] `profile_resource`: field kinds, missing rates, ranges and top values from one sample request (v0.7.0)
+- [x] `search_datasets` filtering (`tag`, `format`), sorting (`recent`/`newest`), `metadata_modified`, and MCP prompts with argument completion (v0.8.0)
 - [ ] Range filters beyond exact match. `datastore_search_sql` is reachable, but data.gov.il's gateway rejects `WHERE` clauses and `COUNT(*)` with an HTML 404, so it is not a reliable base yet
 
 ## Contributing

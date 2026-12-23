@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.8.0 — 2026-12-23
+
+- `search_datasets` gains `tag` (Hebrew or English, quoted for multi-word tags), `format` (`res_format:<FORMAT>`, e.g. `CSV`, `JSON`, `XLSX`, `GeoJSON`), and `sort` (`relevance`, `recent` via `metadata_modified desc`, `newest` via `metadata_created desc`). Filters combine safely with `organization` in one Solr `fq` clause, and `CompactDataset` now includes `metadata_modified`.
+- MCP prompts with argument completion (`src/prompts.ts`): `explore_dataset`, `find_datasets`, `compare_by_field`, and `audit_resource_quality`. Featured dataset names, common resource formats, and sort options autocomplete through `completion/complete`.
+- Exported `COMMON_FORMATS`, `DATASET_SORT_OPTIONS`, `formatFilterQuery`, `tagFilterQuery`, `buildDatasetFilterQuery`, and `datasetSortClause` for library use.
+- Resolved 3 transitive dependency advisories in `package-lock.json` (`npm audit` clean).
+
 ## 0.7.0 — 2026-12-14
 
 - `profile_resource` tool (and `CkanClient.profileResource`): profiles every field (or a `fields` subset) of a datastore resource from one `datastore_search` sample in `_id` order (`sample_size` default 200, max 1000, optional `q`, `filters` and `offset`). Each field reports the declared `type` and the `inferred` kind, null/empty counts and `missing_rate`, `distinct`, `unique` (identifier-like), `min`/`max`/`mean`, text lengths, `top_values` (default 5, max 20) and `examples`.

@@ -34,6 +34,13 @@ export const SORT_KEYS_MAX = 5;
 export const FILTER_VALUES_MAX = 100;
 /** CKAN organization slugs: lowercase letters, digits, "-" and "_" (2-100 chars). */
 export const ORGANIZATION_NAME_PATTERN = /^[a-z0-9_-]{2,100}$/;
+/** CKAN resource formats: short ASCII tokens such as CSV, JSON, XLSX, GeoJSON, PDF. */
+export const FORMAT_NAME_PATTERN = /^[A-Za-z0-9._-]{1,32}$/;
+/** Common resource formats on data.gov.il, used for prompt argument completion. */
+export const COMMON_FORMATS = ["CSV", "JSON", "XLSX", "GeoJSON", "SHP", "PDF", "XML", "KML"] as const;
+/** Supported dataset search sort orders. */
+export const DATASET_SORT_OPTIONS = ["relevance", "recent", "newest"] as const;
+export type DatasetSort = (typeof DATASET_SORT_OPTIONS)[number];
 
 export interface CkanClientOptions {
   baseUrl?: string;
@@ -67,6 +74,7 @@ export interface CompactDataset {
   notes: string;
   organization: string | null;
   tags: string[];
+  metadata_modified: string | null;
   resources: CompactResource[];
   datastoreActiveCount: number;
 }
@@ -97,6 +105,12 @@ export interface SearchDatasetsParams {
   q?: string;
   /** Restrict results to one publishing organization (CKAN slug, see listOrganizations). */
   organization?: string;
+  /** Restrict results to datasets carrying this CKAN tag (Hebrew or English). */
+  tag?: string;
+  /** Restrict results to datasets with at least one resource in this format (e.g. "CSV", "JSON", "XLSX"). */
+  format?: string;
+  /** Sort order: "relevance" (default), "recent" (metadata_modified desc), or "newest" (metadata_created desc). */
+  sort?: DatasetSort;
   rows?: number;
   start?: number;
 }
@@ -260,6 +274,7 @@ interface RawPackage {
   notes?: string | null;
   organization?: RawOrganization | string | null;
   tags?: RawTag[];
+  metadata_modified?: string | null;
   resources?: RawResource[];
 }
 
@@ -310,6 +325,45 @@ export function organizationFilterQuery(organization: string): string {
     );
   }
   return `organization:${slug}`;
+}
+
+/** Builds a safe CKAN `fq` clause for a resource format (e.g. "CSV", "JSON", "GeoJSON"). */
+export function formatFilterQuery(format: string): string {
+  const clean = format.trim();
+  if (!FORMAT_NAME_PATTERN.test(clean)) {
+    throw new Error(`Invalid format "${format}": expected a format such as "CSV", "JSON" or "XLSX"`);
+  }
+  return `res_format:${clean}`;
+}
+
+/** Builds a safe CKAN `fq` clause for a dataset tag (Hebrew or English, quoted for multi-word tags). */
+export function tagFilterQuery(tag: string): string {
+  const clean = tag.trim();
+  if (clean.length === 0 || clean.length > 100 || /["\\\u0000-\u001f]/.test(clean)) {
+    throw new Error(`Invalid tag "${tag}": expected a non-empty tag without quotes or control characters`);
+  }
+  return `tags:"${clean}"`;
+}
+
+/** Combines optional organization, tag and format filters into one Solr `fq` expression. */
+export function buildDatasetFilterQuery(params: {
+  organization?: string;
+  tag?: string;
+  format?: string;
+}): string | undefined {
+  const clauses: string[] = [];
+  if (params.organization !== undefined) clauses.push(organizationFilterQuery(params.organization));
+  if (params.tag !== undefined) clauses.push(tagFilterQuery(params.tag));
+  if (params.format !== undefined) clauses.push(formatFilterQuery(params.format));
+  return clauses.length > 0 ? clauses.join(" AND ") : undefined;
+}
+
+/** Maps a DatasetSort value to CKAN's `package_search` `sort` parameter (undefined for default relevance). */
+export function datasetSortClause(sort: DatasetSort | undefined): string | undefined {
+  if (sort === undefined || sort === "relevance") return undefined;
+  if (sort === "recent") return "metadata_modified desc";
+  if (sort === "newest") return "metadata_created desc";
+  throw new Error(`Invalid dataset sort "${String(sort)}": expected relevance, recent or newest`);
 }
 
 export function capFieldValuesLimit(limit?: number): number {
@@ -437,6 +491,7 @@ export function mapPackage(pkg: RawPackage): CompactDataset {
     notes: truncateNotes(pkg.notes),
     organization: mapOrganization(pkg.organization),
     tags: mapTags(pkg.tags),
+    metadata_modified: pkg.metadata_modified ?? null,
     resources,
     datastoreActiveCount: resources.filter((resource) => resource.datastore_active).length,
   };
@@ -493,7 +548,12 @@ export class CkanClient {
     const q = params.q?.trim();
     const result = await this.request<RawPackageSearch>("package_search", {
       q: q ? q : undefined,
-      fq: params.organization === undefined ? undefined : organizationFilterQuery(params.organization),
+      fq: buildDatasetFilterQuery({
+        organization: params.organization,
+        tag: params.tag,
+        format: params.format,
+      }),
+      sort: datasetSortClause(params.sort),
       rows: capSearchRows(params.rows),
       start: params.start === undefined ? undefined : Math.max(0, Math.floor(params.start)),
     });

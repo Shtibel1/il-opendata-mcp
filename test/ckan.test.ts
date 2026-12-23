@@ -16,6 +16,10 @@ import {
   mapOrganizationListItem,
   mapPackage,
   organizationFilterQuery,
+  formatFilterQuery,
+  tagFilterQuery,
+  buildDatasetFilterQuery,
+  datasetSortClause,
   truncateNotes,
 } from "../src/lib/ckan.js";
 
@@ -582,5 +586,74 @@ describe("organizations", () => {
     expect(seen?.searchParams.get("fq")).toBe("organization:mof");
     expect(seen?.searchParams.has("q")).toBe(false);
     await expect(client.searchDatasets({ q: "x", organization: "bad slug" })).rejects.toThrow(/Invalid organization/);
+  });
+});
+
+describe("dataset search filters, sorting and metadata_modified", () => {
+  it("validates format and tag filter clauses", () => {
+    expect(formatFilterQuery(" CSV ")).toBe("res_format:CSV");
+    expect(formatFilterQuery("GeoJSON")).toBe("res_format:GeoJSON");
+    expect(() => formatFilterQuery("CSV OR *")).toThrow(/Invalid format/);
+    expect(() => formatFilterQuery("")).toThrow(/Invalid format/);
+
+    expect(tagFilterQuery(" תחבורה ציבורית ")).toBe('tags:"תחבורה ציבורית"');
+    expect(() => tagFilterQuery("")).toThrow(/Invalid tag/);
+    expect(() => tagFilterQuery('bad"tag')).toThrow(/Invalid tag/);
+    expect(() => tagFilterQuery("bad\\tag")).toThrow(/Invalid tag/);
+  });
+
+  it("combines organization, tag and format into one fq expression", () => {
+    expect(buildDatasetFilterQuery({})).toBeUndefined();
+    expect(
+      buildDatasetFilterQuery({
+        organization: "ministry_of_transport",
+        tag: "תחבורה ציבורית",
+        format: "CSV",
+      }),
+    ).toBe('organization:ministry_of_transport AND tags:"תחבורה ציבורית" AND res_format:CSV');
+  });
+
+  it("maps dataset sort options to CKAN sort clauses", () => {
+    expect(datasetSortClause(undefined)).toBeUndefined();
+    expect(datasetSortClause("relevance")).toBeUndefined();
+    expect(datasetSortClause("recent")).toBe("metadata_modified desc");
+    expect(datasetSortClause("newest")).toBe("metadata_created desc");
+    expect(() => datasetSortClause("bogus" as never)).toThrow(/Invalid dataset sort/);
+  });
+
+  it("passes combined fq, sort and maps metadata_modified in searchDatasets", async () => {
+    let seen: URL | undefined;
+    const client = new CkanClient({
+      fetch: async (input) => {
+        seen = new URL(String(input));
+        return jsonResponse({
+          success: true,
+          result: {
+            count: 1,
+            results: [
+              {
+                id: "pkg-1",
+                name: "flydata",
+                title: "לוח טיסות",
+                notes: "נתוני טיסות",
+                metadata_modified: "2026-12-23T07:31:14.209865",
+                organization: { name: "airport_authority", title: "רשות שדות התעופה" },
+                tags: [{ display_name: "תעופה" }],
+                resources: [],
+              },
+            ],
+          },
+        });
+      },
+    });
+    const res = await client.searchDatasets({
+      organization: "airport_authority",
+      tag: "תעופה",
+      format: "CSV",
+      sort: "recent",
+    });
+    expect(seen?.searchParams.get("fq")).toBe('organization:airport_authority AND tags:"תעופה" AND res_format:CSV');
+    expect(seen?.searchParams.get("sort")).toBe("metadata_modified desc");
+    expect(res.datasets[0]?.metadata_modified).toBe("2026-12-23T07:31:14.209865");
   });
 });

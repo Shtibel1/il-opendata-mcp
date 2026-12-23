@@ -3,14 +3,17 @@ import { z } from "zod";
 import {
   COUNT_GROUP_VALUES_MAX,
   CkanClient,
+  DATASET_SORT_OPTIONS,
   FIELD_VALUES_LIMIT_MAX,
   FILTER_VALUES_MAX,
   SORT_KEYS_MAX,
   type CkanClientOptions,
+  type DatasetSort,
   type FilterScalar,
   type RecordFilters,
   type SortKey,
 } from "./lib/ckan.js";
+import { registerPrompts } from "./prompts.js";
 import { PROFILE_SAMPLE_MAX, PROFILE_TOP_VALUES_MAX } from "./lib/profile.js";
 import { FEATURED_CATEGORIES, FEATURED_DATASETS, listFeaturedDatasets } from "./lib/catalog.js";
 import { VERSION } from "./version.js";
@@ -65,23 +68,50 @@ export function createServer(options: CkanClientOptions | CkanClient = {}): McpS
     {
       title: "Search data.gov.il datasets",
       description:
-        "Search the Israeli government open-data catalog (data.gov.il CKAN package_search). Returns a compact list of matching datasets with titles, truncated notes, organizations, tags and resource summaries, including how many resources have an active datastore. Optionally restrict to one publishing organization (slug from list_organizations). Use list_featured_datasets for a curated starting point.",
+        "Search the Israeli government open-data catalog (data.gov.il CKAN package_search). Returns a compact list of matching datasets with titles, truncated notes, organizations, tags, metadata_modified and resource summaries, including how many resources have an active datastore. Optionally filter by publishing organization (slug from list_organizations), tag, or resource format (e.g. CSV, JSON), and sort by relevance, recent updates, or newest creation. Use list_featured_datasets for a curated starting point.",
       inputSchema: {
         q: z
           .string()
           .optional()
-          .describe("Free-text search query, e.g. 'חברות ממשלתיות' or 'fuel stations'. Omit to list everything (e.g. with organization)"),
+          .describe("Free-text search query, e.g. 'חברות ממשלתיות' or 'fuel stations'. Omit to list everything (e.g. with organization/tag/format)"),
         organization: z
           .string()
           .optional()
           .describe("Optional organization slug from list_organizations, e.g. 'ministry_of_transport'"),
+        tag: z
+          .string()
+          .optional()
+          .describe("Optional CKAN tag filter in Hebrew or English, e.g. 'תחבורה' or 'תחבורה ציבורית'"),
+        format: z
+          .string()
+          .optional()
+          .describe("Optional resource format filter, e.g. 'CSV', 'JSON', 'XLSX', 'GeoJSON'"),
+        sort: z
+          .enum(DATASET_SORT_OPTIONS)
+          .optional()
+          .describe("Sort order: 'relevance' (default), 'recent' (metadata_modified desc), or 'newest' (metadata_created desc)"),
         rows: z.number().int().nonnegative().optional().describe("Number of datasets to return (default 10, max 50)"),
         start: z.number().int().nonnegative().optional().describe("Offset for pagination (default 0)"),
       },
     },
     safe(
-      ({ q, organization, rows, start }: { q?: string; organization?: string; rows?: number; start?: number }) =>
-        ckan.searchDatasets({ q, organization, rows, start }),
+      ({
+        q,
+        organization,
+        tag,
+        format,
+        sort,
+        rows,
+        start,
+      }: {
+        q?: string;
+        organization?: string;
+        tag?: string;
+        format?: string;
+        sort?: DatasetSort;
+        rows?: number;
+        start?: number;
+      }) => ckan.searchDatasets({ q, organization, tag, format, sort, rows, start }),
     ),
   );
 
@@ -376,6 +406,8 @@ export function createServer(options: CkanClientOptions | CkanClient = {}): McpS
       return jsonResource(uri, await ckan.getDataset(id));
     },
   );
+
+  registerPrompts(server);
 
   return server;
 }
